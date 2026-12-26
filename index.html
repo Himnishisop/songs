@@ -37,7 +37,7 @@
       align-items: center;
       justify-content: space-between;
       padding: 14px 20px;
-      background: rgba(11, 13, 18, 0.9);
+      background: rgba(11, 13, 18, 0.92);
       backdrop-filter: blur(10px);
       border-bottom: 1px solid var(--border);
     }
@@ -251,6 +251,7 @@
     const CFG_KEY = "stageset_sb_cfg";
 
     let supabaseClient = null;
+    let restConfig = null;
     let state = {
       categories: [],
       songs: [],
@@ -279,57 +280,71 @@
       label.textContent = text;
     }
 
-    function withTimeout(promise, ms = 7000) {
-      return Promise.race([
-        promise,
-        new Promise((_, reject) => setTimeout(() => reject(new Error("Connection timed out")), ms))
-      ]);
-    }
-
     function getSbConfig() {
       const saved = JSON.parse(localStorage.getItem(CFG_KEY) || "{}");
       return {
-        url: (window.ENV?.SUPABASE_URL || saved.url || "").trim(),
+        url: (window.ENV?.SUPABASE_URL || saved.url || "").trim().replace(/\/+$/, ""),
         key: (window.ENV?.SUPABASE_ANON_KEY || saved.key || "").trim()
       };
     }
 
-    async function initSupabase() {
-      const { url, key } = getSbConfig();
-      if (!url || !key) {
-        supabaseClient = null;
-        setDbStatus("err", "Local mode (missing keys)");
-        return;
-      }
-      if (!window.supabase || !window.supabase.createClient) {
-        supabaseClient = null;
-        setDbStatus("err", "Local mode (Supabase SDK blocked)");
-        return;
-      }
-      setDbStatus("", "Connecting...");
+    async function restFetch(path, options = {}) {
+      const { url, key } = restConfig || getSbConfig();
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000);
       try {
-        supabaseClient = window.supabase.createClient(url, key);
-        await withTimeout(pullFromSupabase(), 7000);
-        setDbStatus("live", "Supabase connected");
-      } catch (err) {
-        console.error("Supabase sync error:", err);
-        supabaseClient = null;
-        setDbStatus("err", `Local mode (${err.message || "sync failed"})`);
+        const res = await fetch(`${url}/rest/v1/${path}`, {
+          ...options,
+          signal: ctrl.signal,
+          headers: {
+            apikey: key,
+            Authorization: `Bearer ${key}`,
+            "Content-Type": "application/json",
+            Prefer: options.prefer || "return=representation",
+            ...(options.headers || {})
+          }
+        });
+        const text = await res.text();
+        let data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (_) { data = text; }
+        if (!res.ok) {
+          throw new Error(data?.message || data?.hint || `HTTP ${res.status}`);
+        }
+        return data;
+      } finally {
+        clearTimeout(timer);
       }
     }
 
-    async function pullFromSupabase() {
-      if (!supabaseClient) return;
-      const [catsRes, songsRes] = await Promise.all([
-        supabaseClient.from("categories").select("*").order("name"),
-        supabaseClient.from("songs").select("*").order("created_at", { ascending: false })
-      ]);
-      if (catsRes.error) throw catsRes.error;
-      if (songsRes.error) throw songsRes.error;
-      if (catsRes.data && catsRes.data.length) state.categories = catsRes.data;
-      if (songsRes.data) state.songs = songsRes.data;
-      saveLocal();
-      render();
+    async function initSupabase() {
+      const cfg = getSbConfig();
+      restConfig = cfg;
+      if (!cfg.url || !cfg.key) {
+        supabaseClient = null;
+        setDbStatus("err", "Local mode (missing URL/key)");
+        return;
+      }
+
+      setDbStatus("", "Connecting...");
+      try {
+        if (window.supabase?.createClient) {
+          supabaseClient = window.supabase.createClient(cfg.url, cfg.key);
+        }
+        const [cats, songs] = await Promise.all([
+          restFetch("categories?select=*&order=name.asc"),
+          restFetch("songs?select=*&order=created_at.desc")
+        ]);
+        if (Array.isArray(cats) && cats.length) state.categories = cats;
+        if (Array.isArray(songs)) state.songs = songs;
+        saveLocal();
+        render();
+        setDbStatus("live", "Supabase connected");
+      } catch (err) {
+        console.error("Supabase connect error:", err);
+        supabaseClient = null;
+        const msg = err.name === "AbortError" ? "Timeout / blocked" : (err.message || "Fetch failed");
+        setDbStatus("err", `Local mode: ${msg}`);
+      }
     }
 
     function saveLocal() {
@@ -360,7 +375,7 @@
     }
 
     async function saveSupabaseConfig() {
-      const url = document.getElementById("sbUrlInput").value.trim();
+      const url = document.getElementById("sbUrlInput").value.trim().replace(/\/+$/, "");
       const key = document.getElementById("sbKeyInput").value.trim();
       localStorage.setItem(CFG_KEY, JSON.stringify({ url, key }));
       closeModal("configModal");
@@ -380,9 +395,16 @@
       input.value = "";
       saveLocal();
       render();
-      if (supabaseClient) {
-        const { error } = await supabaseClient.from("categories").upsert(cat);
-        if (error) setDbStatus("err", error.message);
+      if (restConfig?.url && restConfig?.key) {
+        try {
+          await restFetch("categories?on_conflict=id", {
+            method: "POST",
+            prefer: "resolution=merge-duplicates,return=representation",
+            body: JSON.stringify(cat)
+          });
+        } catch (err) {
+          setDbStatus("err", `Save failed: ${err.message}`);
+        }
       }
     }
 
@@ -398,9 +420,16 @@
       state.songs.unshift(song);
       saveLocal();
       render();
-      if (supabaseClient) {
-        const { error } = await supabaseClient.from("songs").upsert(song);
-        if (error) setDbStatus("err", error.message);
+      if (restConfig?.url && restConfig?.key) {
+        try {
+          await restFetch("songs?on_conflict=id", {
+            method: "POST",
+            prefer: "resolution=merge-duplicates,return=representation",
+            body: JSON.stringify(song)
+          });
+        } catch (err) {
+          setDbStatus("err", `Save failed: ${err.message}`);
+        }
       }
     }
 
@@ -450,8 +479,15 @@
       closeModal("learnModal");
       saveLocal();
       render();
-      if (supabaseClient) {
-        await supabaseClient.from("songs").update({ is_to_learn: false, category_id: catId }).eq("id", song.id);
+      if (restConfig?.url && restConfig?.key) {
+        try {
+          await restFetch(`songs?id=eq.${encodeURIComponent(song.id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ is_to_learn: false, category_id: catId })
+          });
+        } catch (err) {
+          setDbStatus("err", `Update failed: ${err.message}`);
+        }
       }
     }
 
@@ -479,22 +515,32 @@
       for (const s of performedSongs) {
         if (state.sessionRatings[s.id] != null) {
           s.previous_show_rating = state.sessionRatings[s.id];
-          if (supabaseClient) {
-            await supabaseClient.from("songs").update({
-              previous_show_rating: s.previous_show_rating,
-              last_performed_at: new Date().toISOString()
-            }).eq("id", s.id);
+          if (restConfig?.url && restConfig?.key) {
+            try {
+              await restFetch(`songs?id=eq.${encodeURIComponent(s.id)}`, {
+                method: "PATCH",
+                body: JSON.stringify({
+                  previous_show_rating: s.previous_show_rating,
+                  last_performed_at: new Date().toISOString()
+                })
+              });
+            } catch (_) {}
           }
         }
       }
 
-      if (supabaseClient) {
-        await supabaseClient.from("show_sessions").insert({
-          started_at: state.showStartedAt || new Date().toISOString(),
-          ended_at: new Date().toISOString(),
-          performed_count: performedSongs.length,
-          ratings_snapshot: ratedSnapshot
-        });
+      if (restConfig?.url && restConfig?.key) {
+        try {
+          await restFetch("show_sessions", {
+            method: "POST",
+            body: JSON.stringify({
+              started_at: state.showStartedAt || new Date().toISOString(),
+              ended_at: new Date().toISOString(),
+              performed_count: performedSongs.length,
+              ratings_snapshot: ratedSnapshot
+            })
+          });
+        } catch (_) {}
       }
 
       const topSongs = [...ratedSnapshot]
@@ -564,8 +610,13 @@
         song.previous_show_rating = selectedStars;
         saveLocal();
         render();
-        if (supabaseClient) {
-          await supabaseClient.from("songs").update({ previous_show_rating: selectedStars }).eq("id", song.id);
+        if (restConfig?.url && restConfig?.key) {
+          try {
+            await restFetch(`songs?id=eq.${encodeURIComponent(song.id)}`, {
+              method: "PATCH",
+              body: JSON.stringify({ previous_show_rating: selectedStars })
+            });
+          } catch (_) {}
         }
       }
       closeModal("rateModal");
