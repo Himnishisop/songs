@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StageSet — Song & Live Show Manager</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    :root {
+      --bg: #0b0d12;
+      --panel: #131720;
+      --panel-2: #1a202c;
+      --border: #283042;
+      --text: #eef2f7;
+      --muted: #94a3b8;
+      --accent: #6366f1;
+      --accent-2: #22d3ee;
+      --danger: #ef4444;
+      --warn: #f59e0b;
+      --ok: #10b981;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 20px;
+      background: rgba(11, 13, 18, 0.9);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.1rem; }
+    .status-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--warn); }
+    .status-dot.live { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button, input, select {
+      font: inherit;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      padding: 8px 12px;
+    }
+    button { cursor: pointer; font-weight: 600; transition: 0.15s ease; }
+    button:hover { filter: brightness(1.12); }
+    .btn-primary { background: var(--accent); border-color: transparent; }
+    .btn-start { background: var(--ok); color: #052e16; border-color: transparent; }
+    .btn-end { background: var(--danger); border-color: transparent; }
+    .btn-ghost { background: transparent; }
+    .btn-sm { padding: 5px 10px; font-size: 0.85rem; }
+
+    main { max-width: 1160px; margin: 0 auto; padding: 20px; display: grid; gap: 20px; }
+    .toolbar {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 12px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .card h2, .card h3 { margin: 0 0 12px; font-size: 1rem; }
+    .form-inline { display: flex; flex-wrap: wrap; gap: 8px; }
+    .form-inline input, .form-inline select { flex: 1 1 140px; }
+
+    .tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+    .tab.active { background: var(--accent); border-color: transparent; }
+
+    .song-list { display: grid; gap: 8px; margin-top: 12px; }
+    .song-item {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+    }
+    .song-meta { display: flex; flex-direction: column; gap: 3px; }
+    .song-title { font-weight: 600; }
+    .song-sub { font-size: 0.82rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .badge {
+      font-size: 0.75rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(99, 102, 241, 0.18);
+      color: #c7d2fe;
+      border: 1px solid rgba(99, 102, 241, 0.35);
+    }
+    .rating-pill {
+      font-size: 0.78rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(245, 158, 11, 0.16);
+      color: #fde68a;
+      border: 1px solid rgba(245, 158, 11, 0.35);
+    }
+
+    /* Show state colors */
+    .state-perform { background: #2563eb; color: #fff; border-color: transparent; }
+    .state-performing { background: #f59e0b; color: #111827; border-color: transparent; }
+    .state-performed { background: #10b981; color: #052e16; border-color: transparent; }
+
+    .voice-active { border-color: var(--accent-2) !important; box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.35); }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.7);
+      display: none; align-items: center; justify-content: center; z-index: 50; padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%; max-width: 460px;
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 14px; padding: 20px; display: grid; gap: 14px;
+    }
+    .stars { display: flex; gap: 8px; font-size: 1.8rem; }
+    .star-btn { background: transparent; border: none; font-size: 1.8rem; padding: 0; color: #475569; }
+    .star-btn.active { color: #fbbf24; }
+    .summary-row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--border); }
+    .muted { color: var(--muted); font-size: 0.88rem; }
+  </style>
+</head>
+<body>
+  <script>
+    // Optional build-time injection (or configure via the Supabase button in header)
+    window.ENV = window.ENV || {
+      SUPABASE_URL: "",
+      SUPABASE_ANON_KEY: ""
+    };
+  </script>
+
+  <header>
+    <div class="brand">
+      <span id="dbDot" class="status-dot" title="Storage status"></span>
+      <span>StageSet</span>
+      <span id="dbLabel" class="muted">Local mode</span>
+    </div>
+    <div class="row">
+      <button id="showToggleBtn" class="btn-start" onclick="toggleShow()">Start Show</button>
+      <button class="btn-ghost" onclick="openConfigModal()">Supabase</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="toolbar">
+      <div class="card">
+        <h3>Add Category</h3>
+        <div class="form-inline">
+          <input id="newCategoryInput" type="text" placeholder="e.g. Retro Bollywood, Hip-Hop, Acoustic" />
+          <button class="btn-primary" onclick="addCategory()">Add</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Add Song (Speech Supported)</h3>
+        <div class="form-inline">
+          <input id="songTitleInput" type="text" placeholder="Song title..." />
+          <input id="songArtistInput" type="text" placeholder="Artist (optional)" />
+          <select id="songDestSelect"></select>
+          <button id="voiceBtn" type="button" onclick="toggleVoice('songTitleInput', 'voiceBtn')" title="Add song with speech">🎤</button>
+          <button class="btn-primary" onclick="addSongFromForm()">Add</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+        <div id="categoryTabs" class="tabs"></div>
+        <span id="showBanner" class="badge" style="display:none;">SHOW LIVE — Cycle: Perform → Performing → Performed</span>
+      </div>
+      <div id="activeSongsList" class="song-list"></div>
+    </section>
+
+    <section class="card">
+      <div class="row" style="justify-content: space-between;">
+        <h2>To Learn</h2>
+        <div class="form-inline" style="max-width: 420px;">
+          <input id="learnTitleInput" type="text" placeholder="Song to learn..." />
+          <button id="learnVoiceBtn" type="button" onclick="toggleVoice('learnTitleInput', 'learnVoiceBtn')" title="Speak song to learn">🎤</button>
+          <button class="btn-primary" onclick="addLearnSong()">Add</button>
+        </div>
+      </div>
+      <div id="learnSongsList" class="song-list"></div>
+    </section>
+  </main>
+
+  <!-- Pick Category Modal (when clicking Learned) -->
+  <div id="learnModal" class="modal-backdrop">
+    <div class="modal">
+      <h3>Move to Learned Category</h3>
+      <p class="muted" id="learnModalSong"></p>
+      <select id="learnCategoryPick"></select>
+      <div class="row" style="justify-content: flex-end;">
+        <button class="btn-ghost" onclick="closeModal('learnModal')">Cancel</button>
+        <button class="btn-primary" onclick="confirmLearnedMove()">Save to Category</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5-Star Rating Modal (when song becomes Performed) -->
+  <div id="rateModal" class="modal-backdrop">
+    <div class="modal">
+      <h3>How was it?</h3>
+      <p class="muted" id="rateModalSong"></p>
+      <div class="stars" id="starRow"></div>
+      <div class="row" style="justify-content: flex-end;">
+        <button class="btn-ghost" onclick="closeModal('rateModal')">Close</button>
+        <button class="btn-primary" onclick="saveRating()">Save Rating</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- End Show Summary Modal -->
+  <div id="summaryModal" class="modal-backdrop">
+    <div class="modal">
+      <h3>Show Summary</h3>
+      <div id="summaryContent"></div>
+      <div class="row" style="justify-content: flex-end;">
+        <button class="btn-primary" onclick="closeModal('summaryModal')">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Supabase Config Modal -->
+  <div id="configModal" class="modal-backdrop">
+    <div class="modal">
+      <h3>Supabase Connection</h3>
+      <input id="sbUrlInput" type="text" placeholder="https://xxxx.supabase.co" />
+      <input id="sbKeyInput" type="password" placeholder="Supabase anon public key" />
+      <div class="row" style="justify-content: flex-end;">
+        <button class="btn-ghost" onclick="closeModal('configModal')">Cancel</button>
+        <button class="btn-primary" onclick="saveSupabaseConfig()">Connect & Sync</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = "stageset_v1";
+    const CFG_KEY = "stageset_sb_cfg";
+
+    let supabaseClient = null;
+    let state = {
+      categories: [],
+      songs: [], // { id, title, artist, category_id, is_to_learn, previous_show_rating }
+      activeTab: "ALL", // "ALL" or category id
+      showActive: false,
+      showStartedAt: null,
+      showStates: {}, // songId -> "perform" | "performing" | "performed"
+      sessionRatings: {} // songId -> 1..5
+    };
+
+    let pendingLearnSongId = null;
+    let pendingRateSongId = null;
+    let selectedStars = 0;
+    let activeRecognition = null;
+
+    function uid() {
+      return crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random());
+    }
+
+    function getSbConfig() {
+      const saved = JSON.parse(localStorage.getItem(CFG_KEY) || "{}");
+      return {
+        url: (window.ENV?.SUPABASE_URL || saved.url || "").trim(),
+        key: (window.ENV?.SUPABASE_ANON_KEY || saved.key || "").trim()
+      };
+    }
+
+    async function initSupabase() {
+      const { url, key } = getSbConfig();
+      const dot = document.getElementById("dbDot");
+      const label = document.getElementById("dbLabel");
+      if (url && key && window.supabase) {
+        supabaseClient = window.supabase.createClient(url, key);
+        dot.classList.add("live");
+        label.textContent = "Supabase connected";
+        await pullFromSupabase();
+      } else {
+        supabaseClient = null;
+        dot.classList.remove("live");
+        label.textContent = "Local mode";
+      }
+    }
+
+    async function pullFromSupabase() {
+      if (!supabaseClient) return;
+      const [{ data: cats }, { data: songs }] = await Promise.all([
+        supabaseClient.from("categories").select("*").order("name"),
+        supabaseClient.from("songs").select("*").order("created_at", { ascending: false })
+      ]);
+      if (cats && cats.length) state.categories = cats;
+      if (songs) state.songs = songs;
+      saveLocal();
+      render();
+    }
+
+    function saveLocal() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    function loadLocal() {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        state = { ...state, ...JSON.parse(raw) };
+      } else {
+        state.categories = [
+          { id: uid(), name: "Bollywood Retro" },
+          { id: uid(), name: "Desi Hip-Hop" }
+        ];
+      }
+    }
+
+    function openConfigModal() {
+      const { url, key } = getSbConfig();
+      document.getElementById("sbUrlInput").value = url;
+      document.getElementById("sbKeyInput").value = key;
+      document.getElementById("configModal").classList.add("open");
+    }
+
+    async function saveSupabaseConfig() {
+      const url = document.getElementById("sbUrlInput").value.trim();
+      const key = document.getElementById("sbKeyInput").value.trim();
+      localStorage.setItem(CFG_KEY, JSON.stringify({ url, key }));
+      closeModal("configModal");
+      await initSupabase();
+    }
+
+    function closeModal(id) {
+      document.getElementById(id).classList.remove("open");
+    }
+
+    async function addCategory() {
+      const input = document.getElementById("newCategoryInput");
+      const name = input.value.trim();
+      if (!name) return;
+      const cat = { id: uid(), name };
+      state.categories.push(cat);
+      input.value = "";
+      saveLocal();
+      render();
+      if (supabaseClient) {
+        await supabaseClient.from("categories").upsert(cat);
+      }
+    }
+
+    async function createSong({ title, artist = "", categoryId = null, isToLearn = false }) {
+      const song = {
+        id: uid(),
+        title: title.trim(),
+        artist: artist.trim(),
+        category_id: isToLearn ? null : (categoryId || state.categories[0]?.id || null),
+        is_to_learn: isToLearn,
+        previous_show_rating: null
+      };
+      state.songs.unshift(song);
+      saveLocal();
+      render();
+      if (supabaseClient) {
+        await supabaseClient.from("songs").upsert(song);
+      }
+    }
+
+    function addSongFromForm() {
+      const titleEl = document.getElementById("songTitleInput");
+      const artistEl = document.getElementById("songArtistInput");
+      const destEl = document.getElementById("songDestSelect");
+      if (!titleEl.value.trim()) return;
+      const isLearn = destEl.value === "__LEARN__";
+      createSong({
+        title: titleEl.value,
+        artist: artistEl.value,
+        categoryId: isLearn ? null : destEl.value,
+        isToLearn: isLearn
+      });
+      titleEl.value = "";
+      artistEl.value = "";
+    }
+
+    function addLearnSong() {
+      const input = document.getElementById("learnTitleInput");
+      if (!input.value.trim()) return;
+      createSong({ title: input.value, isToLearn: true });
+      input.value = "";
+    }
+
+    function openLearnModal(songId) {
+      const song = state.songs.find(s => s.id === songId);
+      if (!song) return;
+      if (!state.categories.length) {
+        alert("Create at least one category first.");
+        return;
+      }
+      pendingLearnSongId = songId;
+      document.getElementById("learnModalSong").textContent = `Song: "${song.title}"`;
+      const sel = document.getElementById("learnCategoryPick");
+      sel.innerHTML = state.categories.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("");
+      document.getElementById("learnModal").classList.add("open");
+    }
+
+    async function confirmLearnedMove() {
+      const catId = document.getElementById("learnCategoryPick").value;
+      const song = state.songs.find(s => s.id === pendingLearnSongId);
+      if (!song || !catId) return;
+      song.is_to_learn = false;
+      song.category_id = catId;
+      closeModal("learnModal");
+      saveLocal();
+      render();
+      if (supabaseClient) {
+        await supabaseClient.from("songs").update({ is_to_learn: false, category_id: catId }).eq("id", song.id);
+      }
+    }
+
+    function toggleShow() {
+      if (!state.showActive) {
+        state.showActive = true;
+        state.showStartedAt = new Date().toISOString();
+        state.showStates = {};
+        state.sessionRatings = {};
+        saveLocal();
+        render();
+      } else {
+        endShow();
+      }
+    }
+
+    async function endShow() {
+      const performedSongs = state.songs.filter(s => state.showStates[s.id] === "performed");
+      const ratedSnapshot = performedSongs.map(s => ({
+        id: s.id,
+        title: s.title,
+        rating: state.sessionRatings[s.id] ?? s.previous_show_rating ?? 0
+      }));
+
+      for (const s of performedSongs) {
+        if (state.sessionRatings[s.id] != null) {
+          s.previous_show_rating = state.sessionRatings[s.id];
+          if (supabaseClient) {
+            await supabaseClient.from("songs").update({
+              previous_show_rating: s.previous_show_rating,
+              last_performed_at: new Date().toISOString()
+            }).eq("id", s.id);
+          }
+        }
+      }
+
+      if (supabaseClient) {
+        await supabaseClient.from("show_sessions").insert({
+          started_at: state.showStartedAt || new Date().toISOString(),
+          ended_at: new Date().toISOString(),
+          performed_count: performedSongs.length,
+          ratings_snapshot: ratedSnapshot
+        });
+      }
+
+      const topSongs = [...ratedSnapshot]
+        .filter(x => x.rating > 0)
+        .sort((a, b) => b.rating - a.rating)
+        .slice(0, 5);
+
+      document.getElementById("summaryContent").innerHTML = `
+        <div class="summary-row"><span>Total Songs Performed</span><strong>${performedSongs.length}</strong></div>
+        <h4 style="margin: 12px 0 6px;">Top Rated Songs (5-Star)</h4>
+        ${
+          topSongs.length
+            ? topSongs.map(t => `<div class="summary-row"><span>${escapeHtml(t.title)}</span><span>${"★".repeat(t.rating)}${"☆".repeat(5 - t.rating)}</span></div>`).join("")
+            : `<p class="muted">No ratings recorded this show.</p>`
+        }
+      `;
+      document.getElementById("summaryModal").classList.add("open");
+
+      state.showActive = false;
+      state.showStates = {};
+      state.sessionRatings = {};
+      saveLocal();
+      render();
+    }
+
+    function cycleShowState(songId) {
+      const curr = state.showStates[songId] || "perform";
+      if (curr === "perform") {
+        state.showStates[songId] = "performing";
+      } else if (curr === "performing") {
+        state.showStates[songId] = "performed";
+        openRateModal(songId);
+      } else {
+        state.showStates[songId] = "perform";
+      }
+      saveLocal();
+      render();
+    }
+
+    function openRateModal(songId) {
+      const song = state.songs.find(s => s.id === songId);
+      if (!song) return;
+      pendingRateSongId = songId;
+      selectedStars = state.sessionRatings[songId] || song.previous_show_rating || 0;
+      document.getElementById("rateModalSong").textContent = song.title;
+      renderStars();
+      document.getElementById("rateModal").classList.add("open");
+    }
+
+    function renderStars() {
+      const row = document.getElementById("starRow");
+      row.innerHTML = [1, 2, 3, 4, 5].map(n => `
+        <button type="button" class="star-btn ${n <= selectedStars ? "active" : ""}" onclick="setStars(${n})">★</button>
+      `).join("");
+    }
+
+    function setStars(n) {
+      selectedStars = n;
+      renderStars();
+    }
+
+    async function saveRating() {
+      if (!pendingRateSongId) return;
+      const song = state.songs.find(s => s.id === pendingRateSongId);
+      if (song && selectedStars > 0) {
+        state.sessionRatings[song.id] = selectedStars;
+        song.previous_show_rating = selectedStars;
+        saveLocal();
+        render();
+        if (supabaseClient) {
+          await supabaseClient.from("songs").update({ previous_show_rating: selectedStars }).eq("id", song.id);
+        }
+      }
+      closeModal("rateModal");
+    }
+
+    function toggleVoice(targetInputId, btnId) {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        alert("Speech recognition is not supported in this browser. Try Chrome or Edge.");
+        return;
+      }
+      const btn = document.getElementById(btnId);
+      if (activeRecognition) {
+        activeRecognition.stop();
+        activeRecognition = null;
+        btn.classList.remove("voice-active");
+        return;
+      }
+      const rec = new SR();
+      rec.lang = "en-IN";
+      rec.interimResults = false;
+      activeRecognition = rec;
+      btn.classList.add("voice-active");
+      rec.onresult = (ev) => {
+        const transcript = ev.results[0][0].transcript;
+        document.getElementById(targetInputId).value = transcript;
+      };
+      rec.onend = () => {
+        activeRecognition = null;
+        btn.classList.remove("voice-active");
+      };
+      rec.start();
+    }
+
+    function escapeHtml(str = "") {
+      return str.replace(/[&<>"']/g, m => ({ "&": "&", "<": "<", ">": ">", '"': """, "'": "'" }[m]));
+    }
+
+    function render() {
+      const toggleBtn = document.getElementById("showToggleBtn");
+      toggleBtn.textContent = state.showActive ? "End Show" : "Start Show";
+      toggleBtn.className = state.showActive ? "btn-end" : "btn-start";
+      document.getElementById("showBanner").style.display = state.showActive ? "inline-block" : "none";
+
+      // Destination select
+      const dest = document.getElementById("songDestSelect");
+      const prevDest = dest.value;
+      dest.innerHTML = [
+        ...state.categories.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`),
+        `<option value="__LEARN__">To Learn</option>`
+      ].join("");
+      if (prevDest) dest.value = prevDest;
+
+      // Tabs
+      const tabs = document.getElementById("categoryTabs");
+      tabs.innerHTML = [
+        `<button class="tab btn-sm ${state.activeTab === "ALL" ? "active" : ""}" onclick="setTab('ALL')">All Learned</button>`,
+        ...state.categories.map(c => `
+          <button class="tab btn-sm ${state.activeTab === c.id ? "active" : ""}" onclick="setTab('${c.id}')">${escapeHtml(c.name)}</button>
+        `)
+      ].join("");
+
+      const catMap = Object.fromEntries(state.categories.map(c => [c.id, c.name]));
+      const learnedSongs = state.songs.filter(s => !s.is_to_learn && (state.activeTab === "ALL" || s.category_id === state.activeTab));
+      const learnSongs = state.songs.filter(s => s.is_to_learn);
+
+      document.getElementById("activeSongsList").innerHTML = learnedSongs.length
+        ? learnedSongs.map(s => renderSongRow(s, catMap[s.category_id] || "Uncategorized", false)).join("")
+        : `<p class="muted">No songs in this view yet.</p>`;
+
+      document.getElementById("learnSongsList").innerHTML = learnSongs.length
+        ? learnSongs.map(s => renderSongRow(s, "To Learn", true)).join("")
+        : `<p class="muted">Your To Learn queue is empty.</p>`;
+    }
+
+    function setTab(tab) {
+      state.activeTab = tab;
+      render();
+    }
+
+    function renderSongRow(song, catLabel, isLearn) {
+      const ratingBadge = song.previous_show_rating
+        ? `<span class="rating-pill">Previous show rating: ${song.previous_show_rating}/5 ★</span>`
+        : "";
+
+      let showBtn = "";
+      if (state.showActive && !isLearn) {
+        const st = state.showStates[song.id] || "perform";
+        const labelMap = { perform: "Perform", performing: "Performing", performed: "Performed" };
+        showBtn = `<button class="btn-sm state-${st}" onclick="cycleShowState('${song.id}')">${labelMap[st]}</button>`;
+      }
+
+      const learnBtn = isLearn
+        ? `<button class="btn-sm btn-primary" onclick="openLearnModal('${song.id}')">Learned</button>`
+        : "";
+
+      return `
+        <div class="song-item">
+          <div class="song-meta">
+            <div class="song-title">${escapeHtml(song.title)}</div>
+            <div class="song-sub">
+              ${song.artist ? `<span>${escapeHtml(song.artist)}</span>` : ""}
+              <span class="badge">${escapeHtml(catLabel)}</span>
+              ${ratingBadge}
+            </div>
+          </div>
+          <div class="row">
+            ${showBtn}
+            ${learnBtn}
+          </div>
+        </div>
+      `;
+    }
+
+    (async function boot() {
+      loadLocal();
+      render();
+      await initSupabase();
+    })();
+  </script>
+</body>
+</html>
