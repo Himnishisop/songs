@@ -44,6 +44,7 @@
     .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.1rem; }
     .status-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--warn); }
     .status-dot.live { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+    .status-dot.err { background: var(--danger); }
     .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     button, input, select {
       font: inherit;
@@ -151,6 +152,7 @@
     </div>
     <div class="row">
       <button id="showToggleBtn" class="btn-start" onclick="toggleShow()">Start Show</button>
+      <button class="btn-ghost" onclick="initSupabase()">Retry Sync</button>
       <button class="btn-ghost" onclick="openConfigModal()">Supabase</button>
     </div>
   </header>
@@ -268,6 +270,22 @@
       return crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random());
     }
 
+    function setDbStatus(mode, text) {
+      const dot = document.getElementById("dbDot");
+      const label = document.getElementById("dbLabel");
+      dot.classList.remove("live", "err");
+      if (mode === "live") dot.classList.add("live");
+      if (mode === "err") dot.classList.add("err");
+      label.textContent = text;
+    }
+
+    function withTimeout(promise, ms = 7000) {
+      return Promise.race([
+        promise,
+        new Promise((_, reject) => setTimeout(() => reject(new Error("Connection timed out")), ms))
+      ]);
+    }
+
     function getSbConfig() {
       const saved = JSON.parse(localStorage.getItem(CFG_KEY) || "{}");
       return {
@@ -278,28 +296,38 @@
 
     async function initSupabase() {
       const { url, key } = getSbConfig();
-      const dot = document.getElementById("dbDot");
-      const label = document.getElementById("dbLabel");
-      if (url && key && window.supabase) {
-        supabaseClient = window.supabase.createClient(url, key);
-        dot.classList.add("live");
-        label.textContent = "Supabase connected";
-        await pullFromSupabase();
-      } else {
+      if (!url || !key) {
         supabaseClient = null;
-        dot.classList.remove("live");
-        label.textContent = "Local mode";
+        setDbStatus("err", "Local mode (missing keys)");
+        return;
+      }
+      if (!window.supabase || !window.supabase.createClient) {
+        supabaseClient = null;
+        setDbStatus("err", "Local mode (Supabase SDK blocked)");
+        return;
+      }
+      setDbStatus("", "Connecting...");
+      try {
+        supabaseClient = window.supabase.createClient(url, key);
+        await withTimeout(pullFromSupabase(), 7000);
+        setDbStatus("live", "Supabase connected");
+      } catch (err) {
+        console.error("Supabase sync error:", err);
+        supabaseClient = null;
+        setDbStatus("err", `Local mode (${err.message || "sync failed"})`);
       }
     }
 
     async function pullFromSupabase() {
       if (!supabaseClient) return;
-      const [{ data: cats }, { data: songs }] = await Promise.all([
+      const [catsRes, songsRes] = await Promise.all([
         supabaseClient.from("categories").select("*").order("name"),
         supabaseClient.from("songs").select("*").order("created_at", { ascending: false })
       ]);
-      if (cats && cats.length) state.categories = cats;
-      if (songs) state.songs = songs;
+      if (catsRes.error) throw catsRes.error;
+      if (songsRes.error) throw songsRes.error;
+      if (catsRes.data && catsRes.data.length) state.categories = catsRes.data;
+      if (songsRes.data) state.songs = songsRes.data;
       saveLocal();
       render();
     }
@@ -309,15 +337,19 @@
     }
 
     function loadLocal() {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        state = { ...state, ...JSON.parse(raw) };
-      } else {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          state = { ...state, ...JSON.parse(raw) };
+        }
+      } catch (_) {}
+      if (!Array.isArray(state.categories) || state.categories.length === 0) {
         state.categories = [
           { id: uid(), name: "Bollywood Retro" },
           { id: uid(), name: "Desi Hip-Hop" }
         ];
       }
+      if (!Array.isArray(state.songs)) state.songs = [];
     }
 
     function openConfigModal() {
@@ -349,7 +381,8 @@
       saveLocal();
       render();
       if (supabaseClient) {
-        await supabaseClient.from("categories").upsert(cat);
+        const { error } = await supabaseClient.from("categories").upsert(cat);
+        if (error) setDbStatus("err", error.message);
       }
     }
 
@@ -366,7 +399,8 @@
       saveLocal();
       render();
       if (supabaseClient) {
-        await supabaseClient.from("songs").upsert(song);
+        const { error } = await supabaseClient.from("songs").upsert(song);
+        if (error) setDbStatus("err", error.message);
       }
     }
 
