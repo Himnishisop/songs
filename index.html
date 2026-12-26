@@ -112,14 +112,12 @@
       border: 1px solid rgba(245, 158, 11, 0.35);
     }
 
-    /* Show state colors */
     .state-perform { background: #2563eb; color: #fff; border-color: transparent; }
     .state-performing { background: #f59e0b; color: #111827; border-color: transparent; }
     .state-performed { background: #10b981; color: #052e16; border-color: transparent; }
 
     .voice-active { border-color: var(--accent-2) !important; box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.35); }
 
-    /* Modal */
     .modal-backdrop {
       position: fixed; inset: 0; background: rgba(0,0,0,0.7);
       display: none; align-items: center; justify-content: center; z-index: 50; padding: 16px;
@@ -139,10 +137,9 @@
 </head>
 <body>
   <script>
-    // Optional build-time injection (or configure via the Supabase button in header)
-    window.ENV = window.ENV || {
-      SUPABASE_URL: "",
-      SUPABASE_ANON_KEY: ""
+    window.ENV = {
+      SUPABASE_URL: "https://fhuruapdhsxqynznbngp.supabase.co",
+      SUPABASE_ANON_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZodXJ1YXBkaHN4cXluem5ibmdwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM4OTc5NjgsImV4cCI6MjEwOTQ3Mzk2OH0.NUK6EB8ljwNL9yBPqoJdSig6eKYHY-6Vjl094xUexyQ"
     };
   </script>
 
@@ -150,7 +147,7 @@
     <div class="brand">
       <span id="dbDot" class="status-dot" title="Storage status"></span>
       <span>StageSet</span>
-      <span id="dbLabel" class="muted">Local mode</span>
+      <span id="dbLabel" class="muted">Connecting...</span>
     </div>
     <div class="row">
       <button id="showToggleBtn" class="btn-start" onclick="toggleShow()">Start Show</button>
@@ -201,7 +198,6 @@
     </section>
   </main>
 
-  <!-- Pick Category Modal (when clicking Learned) -->
   <div id="learnModal" class="modal-backdrop">
     <div class="modal">
       <h3>Move to Learned Category</h3>
@@ -214,7 +210,6 @@
     </div>
   </div>
 
-  <!-- 5-Star Rating Modal (when song becomes Performed) -->
   <div id="rateModal" class="modal-backdrop">
     <div class="modal">
       <h3>How was it?</h3>
@@ -227,7 +222,6 @@
     </div>
   </div>
 
-  <!-- End Show Summary Modal -->
   <div id="summaryModal" class="modal-backdrop">
     <div class="modal">
       <h3>Show Summary</h3>
@@ -238,7 +232,6 @@
     </div>
   </div>
 
-  <!-- Supabase Config Modal -->
   <div id="configModal" class="modal-backdrop">
     <div class="modal">
       <h3>Supabase Connection</h3>
@@ -258,12 +251,12 @@
     let supabaseClient = null;
     let state = {
       categories: [],
-      songs: [], // { id, title, artist, category_id, is_to_learn, previous_show_rating }
-      activeTab: "ALL", // "ALL" or category id
+      songs: [],
+      activeTab: "ALL",
       showActive: false,
       showStartedAt: null,
-      showStates: {}, // songId -> "perform" | "performing" | "performed"
-      sessionRatings: {} // songId -> 1..5
+      showStates: {},
+      sessionRatings: {}
     };
 
     let pendingLearnSongId = null;
@@ -583,7 +576,6 @@
       toggleBtn.className = state.showActive ? "btn-end" : "btn-start";
       document.getElementById("showBanner").style.display = state.showActive ? "inline-block" : "none";
 
-      // Destination select
       const dest = document.getElementById("songDestSelect");
       const prevDest = dest.value;
       dest.innerHTML = [
@@ -592,7 +584,6 @@
       ].join("");
       if (prevDest) dest.value = prevDest;
 
-      // Tabs
       const tabs = document.getElementById("categoryTabs");
       tabs.innerHTML = [
         `<button class="tab btn-sm ${state.activeTab === "ALL" ? "active" : ""}" onclick="setTab('ALL')">All Learned</button>`,
